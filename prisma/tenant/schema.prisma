@@ -1,5 +1,28 @@
+// ============================================================================
+//  TAPAMAJUMA — PRISMA SCHEMA: DATABASE TENANT (hasil REKONSILIASI db pull)
+//  Sumber: introspeksi DB lokal (MySQL 8, localhost:3307/tapamajuma_db),
+//  35 model mentah -> dibersihkan menjadi 20 model scope siswa.
+//
+//  ATURAN EMAS (tidak berubah):
+//  1. DILARANG `prisma migrate` / `db push`. Pemilik DDL = Laravel.
+//  2. Sinkron hanya via `prisma db pull`, lalu rapikan @@map/@map.
+//  3. Yang dijalankan di CI/CD hanya `prisma generate`.
+//
+//  DEVIASI SADAR dari DDL (detail: REKONSILIASI-FASE1.md):
+//  [D1] BigInt -> Int utk semua id/FK. Kolom DB = UNSIGNED BIGINT; skala data
+//       per sekolah jauh di bawah 2,1 miliar baris; Int menyederhanakan
+//       serialisasi JSON ke mobile (BigInt tidak bisa JSON.stringify).
+//  [D2] @default(now()) pada created_at + @updatedAt pada updated_at.
+//       Kolom DB aslinya nullable TANPA default (Eloquent yang mengisi).
+//       Deviasi ini mencegah Nest menulis NULL saat lupa mengisi manual.
+//
+//  KONVENSI KHUSUS: field `nisn` @map("nis") — kolom fisik bernama 'nis',
+//  isi sesungguhnya NISN (10 digit).
+// ============================================================================
+
 generator client {
   provider = "prisma-client-js"
+  output   = "../../generated/tenant"
 }
 
 datasource db {
@@ -7,543 +30,471 @@ datasource db {
   url      = env("TENANT_DATABASE_URL")
 }
 
-model academic_periods {
-  id                  BigInt                    @id @default(autoincrement()) @db.UnsignedBigInt
-  name                String                    @db.VarChar(255)
-  semester            academic_periods_semester
-  academic_year       String                    @db.VarChar(255)
-  is_active           Boolean                   @default(false)
-  opened_at           DateTime?                 @db.Timestamp(0)
-  closed_at           DateTime?                 @db.Timestamp(0)
-  created_at          DateTime?                 @db.Timestamp(0)
-  updated_at          DateTime?                 @db.Timestamp(0)
-  daily_activities    daily_activities[]
-  galleries           galleries[]
-  session_attendances session_attendances[]
-  student_enrollments student_enrollments[]
-  xp_logs             xp_logs[]
+// ---------------------------------------------------------------------------
+// USER — tabel bersama: Laravel (Sanctum, guru/admin) + Nest (JWT, siswa)
+// ---------------------------------------------------------------------------
+model User {
+  id                Int       @id @default(autoincrement())
+  name              String    @db.VarChar(255)
+  email             String    @unique(map: "users_email_unique") @db.VarChar(255)
+  phoneNumber       String?   @map("phone_number") @db.VarChar(20)
+  nisn              String?   @unique(map: "users_nis_unique") @map("nis") @db.VarChar(255) // kolom fisik 'nis', isi NISN
+  avatar            String?   @db.VarChar(255)
+  emailVerifiedAt   DateTime? @map("email_verified_at") @db.Timestamp(0)
+  password          String    @db.VarChar(255) // bcrypt $2y$ — NOT NULL (akun Google: placeholder)
+  xpPoints          Int       @default(0) @map("xp_points") @db.UnsignedInt
+  rememberToken     String?   @map("remember_token") @db.VarChar(100) // jangan pernah diekspos
+  role              String?   @db.VarChar(255) // student | guru | admin
+  accessibleClasses String?   @map("accessible_classes") @db.LongText // JSON-string utk guru — diabaikan slice siswa
+  level             String    @default("1") @db.VarChar(255) // [GOTCHA] STRING di DB, bukan Int! F5 wajib simpan balik sbg string
+  createdAt         DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt         DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+  classId           Int?      @map("class_id")
+  googleId          String?   @unique(map: "users_google_id_unique") @map("google_id")
+  isPasswordSet     Boolean   @default(false) @map("is_password_set")
 
-  @@index([is_active], map: "academic_periods_is_active_index")
+  className          ClassName?          @relation(fields: [classId], references: [id], onUpdate: NoAction, map: "users_class_id_foreign")
+  allowedNis         AllowedNis[]
+  classNameUser      ClassNameUser[]
+  dailyActivities    DailyActivity[]
+  examResults        ExamResult[]
+  examSessions       ExamSession[]
+  galleries          Gallery[]
+  mediaBanks         MediaBank[]
+  questionBanks      QuestionBank[]
+  reflections        Reflection[]
+  selfStudySessions  SelfStudySession[] // sebagai guru
+  sessionAttendances SessionAttendance[] // sebagai siswa
+  studentEnrollments StudentEnrollment[]
+  xpLogs             XpLog[]
+
+  @@index([classId], map: "users_class_id_foreign")
+  @@map("users")
 }
 
-model activity_logs {
-  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id    BigInt?
-  action     String?   @db.LongText
-  created_at DateTime?
+// ---------------------------------------------------------------------------
+// ORGANISASI KELAS & PERIODE AKADEMIK
+// ---------------------------------------------------------------------------
+model ClassName {
+  id        Int       @id @default(autoincrement())
+  name      String    @unique(map: "class_names_name_unique") @db.VarChar(255)
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  users           User[] // via users.class_id
+  classNameUser   ClassNameUser[]
+  questionBanks   QuestionBank[]
+  enrollments     StudentEnrollment[] @relation("EnrollmentClass")
+  nextEnrollments StudentEnrollment[] @relation("EnrollmentNextClass")
+
+  @@map("class_names")
 }
 
-model allowed_nis {
-  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  nis        String    @unique(map: "allowed_nis_nis_unique") @db.VarChar(255)
-  is_used    Boolean   @default(false)
-  used_by    BigInt?   @db.UnsignedBigInt
-  created_at DateTime? @db.Timestamp(0)
-  updated_at DateTime? @db.Timestamp(0)
-  users      users?    @relation(fields: [used_by], references: [id], onUpdate: NoAction, map: "allowed_nis_used_by_foreign")
+model ClassNameUser {
+  id          Int       @id @default(autoincrement())
+  userId      Int       @map("user_id")
+  classNameId Int       @map("class_name_id")
+  createdAt   DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt   DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
 
-  @@index([used_by], map: "allowed_nis_used_by_foreign")
+  classNames ClassName @relation(fields: [classNameId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "class_name_user_class_name_id_foreign")
+  users      User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "class_name_user_user_id_foreign")
+
+  @@index([classNameId], map: "class_name_user_class_name_id_foreign")
+  @@index([userId], map: "class_name_user_user_id_foreign")
+  @@map("class_name_user")
 }
 
-model announcements {
-  id          BigInt                    @id @default(autoincrement()) @db.UnsignedBigInt
-  title       String?                   @db.VarChar(255)
-  content     String                    @db.Text
-  target_role announcements_target_role @default(all)
-  is_active   Boolean                   @default(true)
-  expires_at  DateTime?                 @db.Timestamp(0)
-  created_at  DateTime?                 @db.Timestamp(0)
-  updated_at  DateTime?                 @db.Timestamp(0)
+model AcademicPeriod {
+  id           Int                    @id @default(autoincrement())
+  name         String                 @db.VarChar(255)
+  semester     AcademicPeriodSemester
+  academicYear String                 @map("academic_year") @db.VarChar(255)
+  isActive     Boolean                @default(false) @map("is_active")
+  openedAt     DateTime?              @map("opened_at") @db.Timestamp(0)
+  closedAt     DateTime?              @map("closed_at") @db.Timestamp(0)
+  createdAt    DateTime?              @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt    DateTime?              @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  dailyActivities    DailyActivity[]
+  galleries          Gallery[]
+  sessionAttendances SessionAttendance[]
+  studentEnrollments StudentEnrollment[]
+  xpLogs             XpLog[]
+
+  @@index([isActive], map: "academic_periods_is_active_index")
+  @@map("academic_periods")
 }
 
-model cache {
-  key        String @id @db.VarChar(255)
-  value      String @db.MediumText
-  expiration Int
+model ActivityLog {
+  id        Int       @id @default(autoincrement()) // [D1] BIGINT UNSIGNED -> Int
+  userId    Int?      @map("user_id")
+  action    String?   @db.LongText
+  createdAt DateTime? @default(now()) @map("created_at") // [D2]
+
+  @@map("activity_logs")
 }
 
-model cache_locks {
-  key        String @id @db.VarChar(255)
-  owner      String @db.VarChar(255)
-  expiration Int
+model StudentEnrollment {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @map("user_id")
+  classNameId      Int       @map("class_name_id")
+  academicPeriodId Int       @map("academic_period_id")
+  isActive         Boolean   @default(true) @map("is_active")
+  nextClassId      Int?      @map("next_class_id")
+  enrolledAt       DateTime? @map("enrolled_at") @db.Date // DATE, bukan timestamp
+  leftAt           DateTime? @map("left_at") @db.Date
+  createdAt        DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt        DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "student_enrollments_user_id_foreign")
+  className      ClassName      @relation("EnrollmentClass", fields: [classNameId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "student_enrollments_class_name_id_foreign")
+  academicPeriod AcademicPeriod @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "student_enrollments_academic_period_id_foreign")
+  nextClass      ClassName?     @relation("EnrollmentNextClass", fields: [nextClassId], references: [id], onUpdate: NoAction, map: "student_enrollments_next_class_id_foreign")
+
+  @@unique([userId, academicPeriodId], map: "unique_enrollment_per_period") // [TERKONFIRMASI] 1 enrollment per user per periode
+  @@index([academicPeriodId], map: "student_enrollments_academic_period_id_foreign")
+  @@index([classNameId, academicPeriodId], map: "student_enrollments_class_name_id_academic_period_id_index")
+  @@index([classNameId], map: "student_enrollments_class_name_id_foreign")
+  @@index([isActive], map: "student_enrollments_is_active_index")
+  @@index([nextClassId], map: "student_enrollments_next_class_id_foreign")
+  @@index([userId], map: "student_enrollments_user_id_foreign")
+  @@map("student_enrollments")
 }
 
-model certificate_batches {
-  id           BigInt                     @id @default(autoincrement()) @db.UnsignedBigInt
-  type         String                     @db.VarChar(255)
-  scope        String                     @db.VarChar(255)
-  scope_value  String?                    @db.VarChar(255)
-  start_date   DateTime?                  @db.Date
-  end_date     DateTime?                  @db.Date
-  period_label String                     @db.VarChar(255)
-  status       certificate_batches_status @default(draft)
-  released_at  DateTime?                  @db.Timestamp(0)
-  created_at   DateTime?                  @db.Timestamp(0)
-  updated_at   DateTime?                  @db.Timestamp(0)
-  certificates certificates[]
+model AllowedNis {
+  id        Int       @id @default(autoincrement())
+  nisn      String    @unique(map: "allowed_nis_nis_unique") @map("nis") @db.VarChar(255) // kolom fisik 'nis', isi NISN — uniknya penahan race claim-nis
+  isUsed    Boolean   @default(false) @map("is_used")
+  usedBy    Int?      @map("used_by") // TANPA unique di DB — 1 user bisa memegang >1 baris (kennyataan, beda dgn draft)
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  usedByUser User? @relation(fields: [usedBy], references: [id], onUpdate: NoAction, map: "allowed_nis_used_by_foreign")
+
+  @@index([usedBy], map: "allowed_nis_used_by_foreign")
+  @@map("allowed_nis")
 }
 
-model certificates {
-  id                  BigInt              @id @default(autoincrement()) @db.UnsignedBigInt
-  batch_id            BigInt              @db.UnsignedBigInt
-  user_id             String?             @db.VarChar(255)
-  type                String              @db.VarChar(255)
-  scope               String              @db.VarChar(255)
-  scope_value         String?             @db.VarChar(255)
-  rank                Int                 @db.TinyInt
-  score_label         String?             @db.VarChar(255)
-  period_label        String              @db.VarChar(255)
-  start_date          DateTime?           @db.Date
-  end_date            DateTime?           @db.Date
-  pdf_path            String?             @db.VarChar(255)
-  blockchain_tx       String?             @db.VarChar(100)
-  status              certificates_status @default(draft)
-  released_at         DateTime?           @db.Timestamp(0)
-  created_at          DateTime?           @db.Timestamp(0)
-  updated_at          DateTime?           @db.Timestamp(0)
-  certificate_batches certificate_batches @relation(fields: [batch_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "certificates_batch_id_foreign")
+// ---------------------------------------------------------------------------
+// AKTIVITAS BELAJAR HARIAN, GAMIFIKASI & REFLEKSI
+// ---------------------------------------------------------------------------
+model DailyActivity {
+  id               Int               @id @default(autoincrement())
+  academicPeriodId Int?              @map("academic_period_id") // disuntik dari AcademicPeriod aktif
+  userId           Int               @map("user_id")
+  type             DailyActivityType // 6 nilai! (literacy, numeracy, berhitung, membaca, bercerita, tka)
+  subject          String?           @db.VarChar(255)
+  readingContent   String?           @map("reading_content") @db.Text
+  score            Int               @default(0)
+  audioPath        String?           @map("audio_path") @db.VarChar(255)
+  confidenceLevel  Int               @map("confidence_level") // NOT NULL tanpa default — cek validasi Laravel saat porting F5
+  journal          String?           @db.Text
+  createdAt        DateTime?         @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt        DateTime?         @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
 
-  @@index([batch_id], map: "certificates_batch_id_foreign")
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "daily_activities_user_id_foreign")
+  academicPeriod AcademicPeriod? @relation(fields: [academicPeriodId], references: [id], onUpdate: NoAction, map: "daily_activities_academic_period_id_foreign")
+  galleries      Gallery[]
+  reflections    Reflection[]
+
+  @@index([academicPeriodId], map: "daily_activities_academic_period_id_foreign")
+  @@index([userId], map: "daily_activities_user_id_foreign") // index terpisah, BUKAN komposit (user_id, created_at)
+  @@map("daily_activities")
 }
 
-model changelogs {
-  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  version      String    @db.VarChar(255)
-  title        String    @db.VarChar(255)
-  changes      Json
-  release_date DateTime  @db.Date
-  created_at   DateTime? @db.Timestamp(0)
-  updated_at   DateTime? @db.Timestamp(0)
+model XpLog {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @map("user_id")
+  academicPeriodId Int?      @map("academic_period_id")
+  xp               Int       @db.UnsignedInt
+  source           String    @db.VarChar(255) // daily_activity | gallery | attendance — nilai bebas dari XpService
+  sourceId         Int?      @map("source_id") // polimorfik — TANPA FK, validasi di service
+  createdAt        DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt        DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "xp_logs_user_id_foreign")
+  academicPeriod AcademicPeriod? @relation(fields: [academicPeriodId], references: [id], onUpdate: NoAction, map: "xp_logs_academic_period_id_foreign")
+
+  @@index([academicPeriodId], map: "xp_logs_academic_period_id_foreign")
+  @@index([userId, createdAt], map: "xp_logs_user_id_created_at_index")
+  @@index([userId], map: "xp_logs_user_id_foreign")
+  @@map("xp_logs")
 }
 
-model class_name_user {
-  id            BigInt      @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id       BigInt      @db.UnsignedBigInt
-  class_name_id BigInt      @db.UnsignedBigInt
-  created_at    DateTime?   @db.Timestamp(0)
-  updated_at    DateTime?   @db.Timestamp(0)
-  class_names   class_names @relation(fields: [class_name_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "class_name_user_class_name_id_foreign")
-  users         users       @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "class_name_user_user_id_foreign")
+model Reflection {
+  id              Int                @id @default(autoincrement())
+  userId          Int                @map("user_id")
+  activityId      Int?               @map("activity_id") // [TERKONFIRMASI] TIDAK unique — 1 aktivitas boleh >1 refleksi
+  category        ReflectionCategory // harian | mingguan (bukan "diseragamkan mingguan" seperti draft)
+  content         String             @db.Text
+  improvements    String?            @db.Text
+  targets         String?            @db.Text
+  feedbackTeacher String?            @map("feedback_teacher") @db.Text // muncul di /notifications
+  peerFeedback    String?            @map("peer_feedback") @db.LongText // [GOTCHA] JSON-string di LongText — JSON.parse/stringify manual di service
+  createdAt       DateTime?          @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt       DateTime?          @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
 
-  @@index([class_name_id], map: "class_name_user_class_name_id_foreign")
-  @@index([user_id], map: "class_name_user_user_id_foreign")
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "reflections_user_id_foreign")
+  activity DailyActivity? @relation(fields: [activityId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "reflections_activity_id_foreign")
+
+  @@index([activityId], map: "reflections_activity_id_foreign")
+  @@index([userId], map: "reflections_user_id_foreign")
+  @@map("reflections")
 }
 
-model class_names {
-  id                                                                 BigInt                @id @default(autoincrement()) @db.UnsignedBigInt
-  name                                                               String                @unique(map: "class_names_name_unique") @db.VarChar(255)
-  created_at                                                         DateTime?             @db.Timestamp(0)
-  updated_at                                                         DateTime?             @db.Timestamp(0)
-  class_name_user                                                    class_name_user[]
-  question_banks                                                     question_banks[]
-  student_enrollments_student_enrollments_class_name_idToclass_names student_enrollments[] @relation("student_enrollments_class_name_idToclass_names")
-  student_enrollments_student_enrollments_next_class_idToclass_names student_enrollments[] @relation("student_enrollments_next_class_idToclass_names")
-  users                                                              users[]
+// ---------------------------------------------------------------------------
+// GALERI KARYA SISWA
+// ---------------------------------------------------------------------------
+model Gallery {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @map("user_id")
+  activityId       Int?      @map("activity_id")
+  title            String    @db.VarChar(255)
+  subjectId        Int?      @map("subject_id")
+  academicPeriodId Int?      @map("academic_period_id")
+  filePath         String    @map("file_path") @db.VarChar(255) // NOT NULL
+  fileType         String    @map("file_type") @db.VarChar(20) // image | audio | pdf | video | link
+  shareToken       String?   @unique(map: "galleries_share_token_unique") @map("share_token") @db.VarChar(64)
+  viewsCount       Int       @default(0) @map("views_count") // [TERKONFIRMASI] views_count (bukan view_count; BigInt di DB -> Int [D1])
+  isPublished      Boolean   @default(false) @map("is_published") // [TERKONFIRMASI] is_published (bukan is_public)
+  createdAt        DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt        DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "galleries_user_id_foreign")
+  activity       DailyActivity?  @relation(fields: [activityId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "galleries_activity_id_foreign")
+  subject        Subject?        @relation(fields: [subjectId], references: [id], onUpdate: NoAction, map: "galleries_subject_id_foreign")
+  academicPeriod AcademicPeriod? @relation(fields: [academicPeriodId], references: [id], onUpdate: NoAction, map: "galleries_academic_period_id_foreign")
+
+  @@index([academicPeriodId], map: "galleries_academic_period_id_foreign")
+  @@index([activityId], map: "galleries_activity_id_foreign")
+  @@index([subjectId], map: "galleries_subject_id_foreign")
+  @@index([userId], map: "galleries_user_id_foreign")
+  @@map("galleries")
 }
 
-model daily_activities {
-  id                 BigInt                @id @default(autoincrement()) @db.UnsignedBigInt
-  academic_period_id BigInt?               @db.UnsignedBigInt
-  user_id            BigInt                @db.UnsignedBigInt
-  type               daily_activities_type
-  subject            String?               @db.VarChar(255)
-  reading_content    String?               @db.Text
-  score              Int                   @default(0)
-  audio_path         String?               @db.VarChar(255)
-  confidence_level   Int
-  journal            String?               @db.Text
-  created_at         DateTime?             @db.Timestamp(0)
-  updated_at         DateTime?             @db.Timestamp(0)
-  academic_periods   academic_periods?     @relation(fields: [academic_period_id], references: [id], onUpdate: NoAction, map: "daily_activities_academic_period_id_foreign")
-  users              users                 @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "daily_activities_user_id_foreign")
-  galleries          galleries[]
-  reflections        reflections[]
+model MediaBank {
+  id        Int       @id @default(autoincrement())
+  userId    Int       @map("user_id")
+  fileName  String    @map("file_name") @db.VarChar(255)
+  filePath  String    @map("file_path") @db.VarChar(255)
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
 
-  @@index([academic_period_id], map: "daily_activities_academic_period_id_foreign")
-  @@index([user_id], map: "daily_activities_user_id_foreign")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "media_banks_user_id_foreign")
+
+  @@index([userId], map: "media_banks_user_id_foreign")
+  @@map("media_banks")
 }
 
-model exam_results {
-  id              BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id         BigInt    @db.UnsignedBigInt
-  exam_id         BigInt    @db.UnsignedBigInt
-  total_questions Int
-  correct_answers Int
-  wrong_answers   Int
-  score           Decimal   @db.Decimal(5, 2)
-  created_at      DateTime? @db.Timestamp(0)
-  updated_at      DateTime? @db.Timestamp(0)
-  exams           exams     @relation(fields: [exam_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "exam_results_exam_id_foreign")
-  users           users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "exam_results_user_id_foreign")
+// ---------------------------------------------------------------------------
+// MASTER: MAPEL & PENGUMUMAN SEKOLAH
+// ---------------------------------------------------------------------------
+model Subject {
+  id        Int       @id @default(autoincrement())
+  name      String    @unique(map: "subjects_name_unique") @db.VarChar(255)
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
 
-  @@index([exam_id], map: "exam_results_exam_id_foreign")
-  @@index([user_id], map: "exam_results_user_id_foreign")
+  exams         Exam[]
+  galleries     Gallery[]
+  questionBanks QuestionBank[]
+
+  @@map("subjects")
 }
 
-model exam_sessions {
-  id              BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id         BigInt    @db.UnsignedBigInt
-  exam_id         BigInt    @db.UnsignedBigInt
-  question_order  Json
-  student_answers Json?
-  started_at      DateTime  @db.Timestamp(0)
-  finished_at     DateTime? @db.Timestamp(0)
-  created_at      DateTime? @db.Timestamp(0)
-  updated_at      DateTime? @db.Timestamp(0)
-  exams           exams     @relation(fields: [exam_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "exam_sessions_exam_id_foreign")
-  users           users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "exam_sessions_user_id_foreign")
+model Announcement {
+  id         Int                    @id @default(autoincrement())
+  title      String?                @db.VarChar(255)
+  content    String                 @db.Text // NOT NULL (draft menyangka nullable)
+  targetRole AnnouncementTargetRole @default(all)
+  isActive   Boolean                @default(true) @map("is_active")
+  expiresAt  DateTime?              @map("expires_at") @db.Timestamp(0)
+  createdAt  DateTime?              @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt  DateTime?              @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
 
-  @@index([exam_id], map: "exam_sessions_exam_id_foreign")
-  @@index([user_id], map: "exam_sessions_user_id_foreign")
+  @@map("announcements")
 }
 
-model exams {
-  id                     BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
-  title                  String               @db.VarChar(255)
-  subject_id             BigInt               @db.UnsignedBigInt
-  duration_minutes       Int                  @default(90)
-  start_time             DateTime?            @db.Timestamp(0)
-  end_time               DateTime?            @db.Timestamp(0)
-  total_questions        Int                  @default(40)
-  seb_config_key         String?              @db.VarChar(255)
-  created_at             DateTime?            @db.Timestamp(0)
-  updated_at             DateTime?            @db.Timestamp(0)
-  token                  String?              @db.VarChar(6)
-  token_released_at      DateTime?            @db.Timestamp(0)
-  token_lifetime         Int                  @default(15)
-  allowed_question_types Json?
-  status                 exams_status         @default(draft)
-  selection_mode         exams_selection_mode @default(random)
-  allowed_classes        Json?
-  question_ids           Json?
-  exam_results           exam_results[]
-  exam_sessions          exam_sessions[]
-  subjects               subjects             @relation(fields: [subject_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "exams_subject_id_foreign")
+// ---------------------------------------------------------------------------
+// BANK SOAL (read-mostly; penulis = guru via Laravel)
+// ---------------------------------------------------------------------------
+model QuestionBank {
+  id           Int               @id @default(autoincrement())
+  creatorId    Int               @map("creator_id") // guru pembuat
+  subjectId    Int?              @map("subject_id")
+  classId      Int?              @map("class_id")
+  questionText String            @map("question_text") @db.Text
+  image        String?           @db.VarChar(255)
+  options      String            @db.LongText // [GOTCHA] JSON-string di LongText — parse manual
+  correctKey   String            @map("correct_key") @db.VarChar(255) // RAHASIA — jangan pernah ikut select/response
+  createdAt    DateTime?         @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt    DateTime?         @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+  type         QuestionBankType? @default(tka) // 4 nilai! literacy, numeracy, tka, official
 
-  @@index([subject_id], map: "exams_subject_id_foreign")
+  classNames ClassName? @relation(fields: [classId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "question_banks_class_id_foreign")
+  users      User?      @relation(fields: [creatorId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "question_banks_creator_id_foreign")
+  subjects   Subject?   @relation(fields: [subjectId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "question_banks_subject_id_foreign")
+
+  @@index([subjectId, classId, type, id], map: "idx_qb_subject_class_type_id")
+  @@index([subjectId, classId, type], map: "idx_subject_class_type")
+  @@index([classId], map: "question_banks_class_id_foreign")
+  @@index([creatorId], map: "question_banks_creator_id_foreign")
+  @@index([subjectId], map: "question_banks_subject_id_foreign")
+  @@map("question_banks")
 }
 
-model failed_jobs {
-  id         BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
-  uuid       String   @unique(map: "failed_jobs_uuid_unique") @db.VarChar(255)
-  connection String   @db.Text
-  queue      String   @db.Text
-  payload    String   @db.LongText
-  exception  String   @db.LongText
-  failed_at  DateTime @default(now()) @db.Timestamp(0)
+// ---------------------------------------------------------------------------
+// UJIAN CBT (Safe Exam Browser) — Nest hanya BACA (D2); penulis = Laravel
+// ---------------------------------------------------------------------------
+model Exam {
+  id                   Int                @id @default(autoincrement())
+  title                String             @db.VarChar(255)
+  subjectId            Int                @map("subject_id")
+  durationMinutes      Int                @default(90) @map("duration_minutes")
+  startTime            DateTime?          @map("start_time") @db.Timestamp(0)
+  endTime              DateTime?          @map("end_time") @db.Timestamp(0)
+  totalQuestions       Int                @default(40) @map("total_questions")
+  sebConfigKey         String?            @map("seb_config_key") @db.VarChar(255)
+  createdAt            DateTime?          @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt            DateTime?          @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+  token                String?            @db.VarChar(6) // kode ujian
+  tokenReleasedAt      DateTime?          @map("token_released_at") @db.Timestamp(0) // materi F6: kapan token dibuka
+  tokenLifetime        Int                @default(15) @map("token_lifetime") // materi F6: masa berlaku (menit)
+  allowedQuestionTypes Json?              @map("allowed_question_types") // kolom JSON asli
+  status               ExamsStatus        @default(draft)
+  selectionMode        ExamsSelectionMode @default(random) @map("selection_mode")
+  allowedClasses       Json?              @map("allowed_classes") // kolom JSON asli
+  questionIds          Json?              @map("question_ids") // kolom JSON asli
+
+  subjects     Subject       @relation(fields: [subjectId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "exams_subject_id_foreign")
+  examResults  ExamResult[]
+  examSessions ExamSession[]
+
+  @@index([subjectId], map: "exams_subject_id_foreign")
+  @@map("exams")
 }
 
-model galleries {
-  id                 BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id            BigInt            @db.UnsignedBigInt
-  activity_id        BigInt?           @db.UnsignedBigInt
-  title              String            @db.VarChar(255)
-  subject_id         BigInt?           @db.UnsignedBigInt
-  academic_period_id BigInt?           @db.UnsignedBigInt
-  file_path          String            @db.VarChar(255)
-  file_type          String            @db.VarChar(20)
-  share_token        String?           @unique(map: "galleries_share_token_unique") @db.VarChar(64)
-  views_count        BigInt            @default(0)
-  is_published       Boolean           @default(false)
-  created_at         DateTime?         @db.Timestamp(0)
-  updated_at         DateTime?         @db.Timestamp(0)
-  academic_periods   academic_periods? @relation(fields: [academic_period_id], references: [id], onUpdate: NoAction, map: "galleries_academic_period_id_foreign")
-  daily_activities   daily_activities? @relation(fields: [activity_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "galleries_activity_id_foreign")
-  subjects           subjects?         @relation(fields: [subject_id], references: [id], onUpdate: NoAction, map: "galleries_subject_id_foreign")
-  users              users             @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "galleries_user_id_foreign")
+model ExamSession {
+  id             Int       @id @default(autoincrement())
+  userId         Int       @map("user_id")
+  examId         Int       @map("exam_id")
+  questionOrder  Json      @map("question_order") // kolom JSON asli — hasil shuffle
+  studentAnswers Json?     @map("student_answers") // kolom JSON asli — {qid: {selected, is_doubtful}}
+  startedAt      DateTime  @map("started_at") @db.Timestamp(0) // NOT NULL
+  finishedAt     DateTime? @map("finished_at") @db.Timestamp(0)
+  createdAt      DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt      DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
 
-  @@index([academic_period_id], map: "galleries_academic_period_id_foreign")
-  @@index([activity_id], map: "galleries_activity_id_foreign")
-  @@index([subject_id], map: "galleries_subject_id_foreign")
-  @@index([user_id], map: "galleries_user_id_foreign")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "exam_sessions_user_id_foreign")
+  exam Exam @relation(fields: [examId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "exam_sessions_exam_id_foreign")
+
+  @@index([examId], map: "exam_sessions_exam_id_foreign")
+  @@index([userId], map: "exam_sessions_user_id_foreign")
+  @@map("exam_sessions")
 }
 
-model job_batches {
-  id             String  @id @db.VarChar(255)
-  name           String  @db.VarChar(255)
-  total_jobs     Int
-  pending_jobs   Int
-  failed_jobs    Int
-  failed_job_ids String  @db.LongText
-  options        String? @db.MediumText
-  cancelled_at   Int?
-  created_at     Int
-  finished_at    Int?
+model ExamResult {
+  id             Int       @id @default(autoincrement())
+  userId         Int       @map("user_id")
+  examId         Int       @map("exam_id")
+  totalQuestions Int       @map("total_questions")
+  correctAnswers Int       @map("correct_answers")
+  wrongAnswers   Int       @map("wrong_answers")
+  score          Decimal   @db.Decimal(5, 2) // [TERKONFIRMASI] Decimal, bukan Float
+  createdAt      DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt      DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "exam_results_user_id_foreign")
+  exam Exam @relation(fields: [examId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "exam_results_exam_id_foreign")
+
+  @@index([examId], map: "exam_results_exam_id_foreign")
+  @@index([userId], map: "exam_results_user_id_foreign")
+  @@map("exam_results")
 }
 
-model jobs {
-  id           BigInt @id @default(autoincrement()) @db.UnsignedBigInt
-  queue        String @db.VarChar(255)
-  payload      String @db.LongText
-  attempts     Int    @db.UnsignedTinyInt
-  reserved_at  Int?   @db.UnsignedInt
-  available_at Int    @db.UnsignedInt
-  created_at   Int    @db.UnsignedInt
+// ---------------------------------------------------------------------------
+// SERTIFIKAT — read-only utk siswa; penulis = Laravel (jalur admin)
+// ---------------------------------------------------------------------------
+model Certificate {
+  id           Int                @id @default(autoincrement())
+  batchId      Int                @map("batch_id") // FK fisik ke certificate_batches (di luar scope) — sengaja TIDAK direlasikan
+  userId       String?            @map("user_id") @db.VarChar(255) // [GOTCHA] VARCHAR tanpa FK! Cek cara Laravel mengisinya (id sbg string? nisn?) sebelum query F7
+  type         String             @db.VarChar(255)
+  scope        String             @db.VarChar(255)
+  scopeValue   String?            @map("scope_value") @db.VarChar(255)
+  rank         Int                @db.TinyInt
+  scoreLabel   String?            @map("score_label") @db.VarChar(255)
+  periodLabel  String             @map("period_label") @db.VarChar(255)
+  startDate    DateTime?          @map("start_date") @db.Date
+  endDate      DateTime?          @map("end_date") @db.Date
+  pdfPath      String?            @map("pdf_path") @db.VarChar(255) // Cloudflare R2 — presigned (kebijakan D1 storage)
+  blockchainTx String?            @map("blockchain_tx") @db.VarChar(100)
+  status       CertificatesStatus @default(draft)
+  releasedAt   DateTime?          @map("released_at") @db.Timestamp(0)
+  createdAt    DateTime?          @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt    DateTime?          @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
 
-  @@index([queue], map: "jobs_queue_index")
+  @@index([batchId], map: "certificates_batch_id_foreign")
+  @@map("certificates")
 }
 
-model media_banks {
-  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id    BigInt    @db.UnsignedBigInt
-  file_name  String    @db.VarChar(255)
-  file_path  String    @db.VarChar(255)
-  created_at DateTime? @db.Timestamp(0)
-  updated_at DateTime? @db.Timestamp(0)
-  users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "media_banks_user_id_foreign")
+// ---------------------------------------------------------------------------
+// SELF-STUDY & KEHADIRAN (penulis = guru via Laravel; Nest baca)
+// ---------------------------------------------------------------------------
+model SelfStudySession {
+  id           Int       @id @default(autoincrement())
+  teacherId    Int       @map("teacher_id")
+  className    String    @map("class_name") @db.VarChar(255) // [GOTCHA] nama kelas sbg STRING, bukan FK ke class_names
+  startedAt    DateTime  @map("started_at") @db.DateTime(0) // [GOTCHA] satu-satunya DATETIME — lainnya TIMESTAMP(0)
+  totalPresent Int       @default(0) @map("total_present")
+  topic        String?   @db.Text
+  createdAt    DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt    DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
 
-  @@index([user_id], map: "media_banks_user_id_foreign")
+  user               User                @relation(fields: [teacherId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "self_study_sessions_teacher_id_foreign")
+  sessionAttendances SessionAttendance[]
+
+  @@index([teacherId], map: "self_study_sessions_teacher_id_foreign")
+  @@map("self_study_sessions")
 }
 
-model migrations {
-  id        Int    @id @default(autoincrement()) @db.UnsignedInt
-  migration String @db.VarChar(255)
-  batch     Int
+model SessionAttendance {
+  id               Int       @id @default(autoincrement())
+  sessionId        Int       @map("session_id")
+  studentId        Int       @map("student_id")
+  isActive         Boolean   @default(true) @map("is_active")
+  nilai            Int       @default(0) @db.UnsignedTinyInt
+  academicPeriodId Int?      @map("academic_period_id")
+  notes            String?   @db.VarChar(255)
+  createdAt        DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt        DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  academicPeriod    AcademicPeriod?  @relation(fields: [academicPeriodId], references: [id], onUpdate: NoAction, map: "session_attendances_academic_period_id_foreign")
+  selfStudySessions SelfStudySession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "session_attendances_session_id_foreign")
+  user              User             @relation(fields: [studentId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "session_attendances_student_id_foreign")
+
+  @@index([academicPeriodId], map: "session_attendances_academic_period_id_foreign")
+  @@index([sessionId], map: "session_attendances_session_id_foreign")
+  @@index([studentId], map: "session_attendances_student_id_foreign")
+  @@map("session_attendances")
 }
 
-model password_reset_tokens {
-  email      String    @id @db.VarChar(255)
-  token      String    @db.VarChar(255)
-  created_at DateTime? @db.Timestamp(0)
-}
-
-model personal_access_tokens {
-  id             BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  tokenable_type String    @db.VarChar(255)
-  tokenable_id   BigInt    @db.UnsignedBigInt
-  name           String    @db.Text
-  token          String    @unique(map: "personal_access_tokens_token_unique") @db.VarChar(64)
-  abilities      String?   @db.Text
-  last_used_at   DateTime? @db.Timestamp(0)
-  expires_at     DateTime? @db.Timestamp(0)
-  created_at     DateTime? @db.Timestamp(0)
-  updated_at     DateTime? @db.Timestamp(0)
-
-  @@index([expires_at], map: "personal_access_tokens_expires_at_index")
-  @@index([tokenable_type, tokenable_id], map: "personal_access_tokens_tokenable_type_tokenable_id_index")
-}
-
-model push_subscriptions {
-  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id    BigInt    @db.UnsignedBigInt
-  endpoint   String    @unique(map: "push_subscriptions_endpoint_unique") @db.VarChar(500)
-  public_key String    @db.VarChar(500)
-  auth_token String    @db.VarChar(500)
-  created_at DateTime? @db.Timestamp(0)
-  updated_at DateTime? @db.Timestamp(0)
-  users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "push_subscriptions_user_id_foreign")
-
-  @@index([user_id], map: "push_subscriptions_user_id_foreign")
-}
-
-model question_banks {
-  id            BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
-  creator_id    BigInt               @db.UnsignedBigInt
-  subject_id    BigInt?              @db.UnsignedBigInt
-  class_id      BigInt?              @db.UnsignedBigInt
-  question_text String               @db.Text
-  image         String?              @db.VarChar(255)
-  options       String               @db.LongText
-  correct_key   String               @db.VarChar(255)
-  created_at    DateTime?            @db.Timestamp(0)
-  updated_at    DateTime?            @db.Timestamp(0)
-  type          question_banks_type? @default(tka)
-  class_names   class_names?         @relation(fields: [class_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "question_banks_class_id_foreign")
-  users         users                @relation(fields: [creator_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "question_banks_creator_id_foreign")
-  subjects      subjects?            @relation(fields: [subject_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "question_banks_subject_id_foreign")
-
-  @@index([subject_id, class_id, type, id], map: "idx_qb_subject_class_type_id")
-  @@index([subject_id, class_id, type], map: "idx_subject_class_type")
-  @@index([class_id], map: "question_banks_class_id_foreign")
-  @@index([creator_id], map: "question_banks_creator_id_foreign")
-  @@index([subject_id], map: "question_banks_subject_id_foreign")
-}
-
-model reflections {
-  id               BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id          BigInt               @db.UnsignedBigInt
-  activity_id      BigInt?              @db.UnsignedBigInt
-  category         reflections_category
-  content          String               @db.Text
-  improvements     String?              @db.Text
-  targets          String?              @db.Text
-  feedback_teacher String?              @db.Text
-  peer_feedback    String?              @db.LongText
-  created_at       DateTime?            @db.Timestamp(0)
-  updated_at       DateTime?            @db.Timestamp(0)
-  daily_activities daily_activities?    @relation(fields: [activity_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "reflections_activity_id_foreign")
-  users            users                @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "reflections_user_id_foreign")
-
-  @@index([activity_id], map: "reflections_activity_id_foreign")
-  @@index([user_id], map: "reflections_user_id_foreign")
-}
-
-model self_study_sessions {
-  id                  BigInt                @id @default(autoincrement()) @db.UnsignedBigInt
-  teacher_id          BigInt                @db.UnsignedBigInt
-  class_name          String                @db.VarChar(255)
-  started_at          DateTime              @db.DateTime(0)
-  total_present       Int                   @default(0)
-  topic               String?               @db.Text
-  created_at          DateTime?             @db.Timestamp(0)
-  updated_at          DateTime?             @db.Timestamp(0)
-  users               users                 @relation(fields: [teacher_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "self_study_sessions_teacher_id_foreign")
-  session_attendances session_attendances[]
-
-  @@index([teacher_id], map: "self_study_sessions_teacher_id_foreign")
-}
-
-model session_attendances {
-  id                  BigInt              @id @default(autoincrement()) @db.UnsignedBigInt
-  session_id          BigInt              @db.UnsignedBigInt
-  student_id          BigInt              @db.UnsignedBigInt
-  is_active           Boolean             @default(true)
-  nilai               Int                 @default(0) @db.UnsignedTinyInt
-  academic_period_id  BigInt?             @db.UnsignedBigInt
-  notes               String?             @db.VarChar(255)
-  created_at          DateTime?           @db.Timestamp(0)
-  updated_at          DateTime?           @db.Timestamp(0)
-  academic_periods    academic_periods?   @relation(fields: [academic_period_id], references: [id], onUpdate: NoAction, map: "session_attendances_academic_period_id_foreign")
-  self_study_sessions self_study_sessions @relation(fields: [session_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "session_attendances_session_id_foreign")
-  users               users               @relation(fields: [student_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "session_attendances_student_id_foreign")
-
-  @@index([academic_period_id], map: "session_attendances_academic_period_id_foreign")
-  @@index([session_id], map: "session_attendances_session_id_foreign")
-  @@index([student_id], map: "session_attendances_student_id_foreign")
-}
-
-model sessions {
-  id            String  @id @db.VarChar(255)
-  user_id       BigInt? @db.UnsignedBigInt
-  ip_address    String? @db.VarChar(45)
-  user_agent    String? @db.Text
-  payload       String  @db.LongText
-  last_activity Int
-
-  @@index([last_activity], map: "sessions_last_activity_index")
-  @@index([user_id], map: "sessions_user_id_index")
-}
-
-model student_enrollments {
-  id                                                         BigInt           @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id                                                    BigInt           @db.UnsignedBigInt
-  class_name_id                                              BigInt           @db.UnsignedBigInt
-  academic_period_id                                         BigInt           @db.UnsignedBigInt
-  is_active                                                  Boolean          @default(true)
-  next_class_id                                              BigInt?          @db.UnsignedBigInt
-  enrolled_at                                                DateTime?        @db.Date
-  left_at                                                    DateTime?        @db.Date
-  created_at                                                 DateTime?        @db.Timestamp(0)
-  updated_at                                                 DateTime?        @db.Timestamp(0)
-  academic_periods                                           academic_periods @relation(fields: [academic_period_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "student_enrollments_academic_period_id_foreign")
-  class_names_student_enrollments_class_name_idToclass_names class_names      @relation("student_enrollments_class_name_idToclass_names", fields: [class_name_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "student_enrollments_class_name_id_foreign")
-  class_names_student_enrollments_next_class_idToclass_names class_names?     @relation("student_enrollments_next_class_idToclass_names", fields: [next_class_id], references: [id], onUpdate: NoAction, map: "student_enrollments_next_class_id_foreign")
-  users                                                      users            @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "student_enrollments_user_id_foreign")
-
-  @@unique([user_id, academic_period_id], map: "unique_enrollment_per_period")
-  @@index([academic_period_id], map: "student_enrollments_academic_period_id_foreign")
-  @@index([class_name_id, academic_period_id], map: "student_enrollments_class_name_id_academic_period_id_index")
-  @@index([class_name_id], map: "student_enrollments_class_name_id_foreign")
-  @@index([is_active], map: "student_enrollments_is_active_index")
-  @@index([next_class_id], map: "student_enrollments_next_class_id_foreign")
-  @@index([user_id], map: "student_enrollments_user_id_foreign")
-}
-
-model subjects {
-  id             BigInt           @id @default(autoincrement()) @db.UnsignedBigInt
-  name           String           @unique(map: "subjects_name_unique") @db.VarChar(255)
-  created_at     DateTime?        @db.Timestamp(0)
-  updated_at     DateTime?        @db.Timestamp(0)
-  exams          exams[]
-  galleries      galleries[]
-  question_banks question_banks[]
-}
-
-model users {
-  id                  BigInt                @id @default(autoincrement()) @db.UnsignedBigInt
-  name                String                @db.VarChar(255)
-  email               String                @unique(map: "users_email_unique") @db.VarChar(255)
-  phone_number        String?               @db.VarChar(20)
-  nis                 String?               @unique(map: "users_nis_unique") @db.VarChar(255)
-  avatar              String?               @db.VarChar(255)
-  email_verified_at   DateTime?             @db.Timestamp(0)
-  password            String                @db.VarChar(255)
-  xp_points           Int                   @default(0) @db.UnsignedInt
-  remember_token      String?               @db.VarChar(100)
-  role                String?               @db.VarChar(255)
-  accessible_classes  String?               @db.LongText
-  level               String                @default("1") @db.VarChar(255)
-  created_at          DateTime?             @db.Timestamp(0)
-  updated_at          DateTime?             @db.Timestamp(0)
-  class_id            BigInt?               @db.UnsignedBigInt
-  google_id           String?               @unique(map: "users_google_id_unique") @db.VarChar(255)
-  is_password_set     Boolean               @default(false)
-  allowed_nis         allowed_nis[]
-  class_name_user     class_name_user[]
-  daily_activities    daily_activities[]
-  exam_results        exam_results[]
-  exam_sessions       exam_sessions[]
-  galleries           galleries[]
-  media_banks         media_banks[]
-  push_subscriptions  push_subscriptions[]
-  question_banks      question_banks[]
-  reflections         reflections[]
-  self_study_sessions self_study_sessions[]
-  session_attendances session_attendances[]
-  student_enrollments student_enrollments[]
-  class_names         class_names?          @relation(fields: [class_id], references: [id], onUpdate: NoAction, map: "users_class_id_foreign")
-  xp_logs             xp_logs[]
-
-  @@index([class_id], map: "users_class_id_foreign")
-}
-
-model xp_log_snapshots {
-  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  snapshot_key String    @db.VarChar(20)
-  user_id      BigInt    @db.UnsignedBigInt
-  xp           Int       @db.UnsignedInt
-  source       String    @db.VarChar(50)
-  source_id    BigInt?   @db.UnsignedBigInt
-  created_at   DateTime? @db.Timestamp(0)
-}
-
-model xp_logs {
-  id                 BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
-  user_id            BigInt            @db.UnsignedBigInt
-  academic_period_id BigInt?           @db.UnsignedBigInt
-  xp                 Int               @db.UnsignedInt
-  source             String            @db.VarChar(255)
-  source_id          BigInt?           @db.UnsignedBigInt
-  created_at         DateTime?         @db.Timestamp(0)
-  updated_at         DateTime?         @db.Timestamp(0)
-  academic_periods   academic_periods? @relation(fields: [academic_period_id], references: [id], onUpdate: NoAction, map: "xp_logs_academic_period_id_foreign")
-  users              users             @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "xp_logs_user_id_foreign")
-
-  @@index([academic_period_id], map: "xp_logs_academic_period_id_foreign")
-  @@index([user_id, created_at], map: "xp_logs_user_id_created_at_index")
-  @@index([user_id], map: "xp_logs_user_id_foreign")
-}
-
-model xp_snapshots {
-  id           BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
-  snapshot_key String    @db.VarChar(20)
-  user_id      BigInt    @db.UnsignedBigInt
-  xp_points    Int       @default(0) @db.UnsignedInt
-  created_at   DateTime? @default(now()) @db.Timestamp(0)
-}
-
-enum academic_periods_semester {
+// ---------------------------------------------------------------------------
+// ENUMS — nilai harus PERSIS sama dgn DB (jangan diubah)
+// ---------------------------------------------------------------------------
+enum AcademicPeriodSemester {
   ganjil
   genap
 }
 
-enum announcements_target_role {
+enum AnnouncementTargetRole {
   all
   teacher
   student
 }
 
-enum daily_activities_type {
+enum DailyActivityType {
   literacy
   numeracy
   berhitung
@@ -552,37 +503,31 @@ enum daily_activities_type {
   tka
 }
 
-enum reflections_category {
+enum ReflectionCategory {
   harian
   mingguan
 }
 
-enum certificate_batches_status {
-  draft
-  printed
-  released
-}
-
-enum question_banks_type {
+enum QuestionBankType {
   literacy
   numeracy
   tka
   official
 }
 
-enum certificates_status {
+enum CertificatesStatus {
   draft
   printed
   released
 }
 
-enum exams_status {
+enum ExamsStatus {
   draft
   active
   closed
 }
 
-enum exams_selection_mode {
+enum ExamsSelectionMode {
   random
   manual
 }
