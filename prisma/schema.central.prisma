@@ -1,0 +1,97 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../generated/central"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("CENTRAL_DATABASE_URL")
+}
+
+model developer_tokens {
+  id                BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  developer_user_id BigInt          @db.UnsignedBigInt
+  token             String          @unique(map: "developer_tokens_token_unique") @db.VarChar(64)
+  last_used_at      DateTime?       @db.Timestamp(0)
+  created_at        DateTime?       @db.Timestamp(0)
+  updated_at        DateTime?       @db.Timestamp(0)
+  developer_users   developer_users @relation(fields: [developer_user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "developer_tokens_developer_user_id_foreign")
+
+  @@index([developer_user_id], map: "developer_tokens_developer_user_id_foreign")
+}
+
+model developer_users {
+  id                   BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
+  name                 String                 @db.VarChar(255)
+  email                String                 @unique(map: "developer_users_email_unique") @db.VarChar(255)
+  password             String                 @db.VarChar(255)
+  created_at           DateTime?              @db.Timestamp(0)
+  updated_at           DateTime?              @db.Timestamp(0)
+  developer_tokens     developer_tokens[]
+  global_announcements global_announcements[]
+}
+
+model global_announcements {
+  id              BigInt                           @id @default(autoincrement()) @db.UnsignedBigInt
+  title           String                           @db.VarChar(255)
+  content         String                           @db.Text
+  target_role     global_announcements_target_role @default(all)
+  is_active       Boolean                          @default(true)
+  expires_at      DateTime?                        @db.Timestamp(0)
+  created_by      BigInt?                          @db.UnsignedBigInt
+  created_at      DateTime?                        @db.Timestamp(0)
+  updated_at      DateTime?                        @db.Timestamp(0)
+  developer_users developer_users?                 @relation(fields: [created_by], references: [id], onUpdate: NoAction, map: "global_announcements_created_by_foreign")
+
+  @@index([created_by], map: "global_announcements_created_by_foreign")
+}
+
+model logger_activity_logs {
+  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  school_id  BigInt?   @db.UnsignedBigInt
+  user_id    BigInt?
+  action     String?   @db.LongText
+  created_at DateTime?
+
+  @@index([school_id, created_at], map: "idx_school_created")
+}
+
+model migrations {
+  id        Int    @id @default(autoincrement()) @db.UnsignedInt
+  migration String @db.VarChar(255)
+  batch     Int
+}
+
+model schools {
+  id                       BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  name                     String    @db.VarChar(255)
+  slug                     String    @unique(map: "schools_slug_unique") @db.VarChar(255)
+  domain                   String?   @db.VarChar(255)
+  db_host                  String    @db.VarChar(255)
+  db_name                  String    @db.VarChar(255)
+  db_user                  String    @db.VarChar(255)
+  db_password              String    @db.Text
+  r2_prefix                String    @db.VarChar(255)
+  address                  String?   @db.VarChar(255)
+  phone                    String?   @db.VarChar(255)
+  email                    String?   @db.VarChar(255)
+  principal_name           String?   @db.VarChar(255)
+  principal_nip            String?   @db.VarChar(255)
+  manager_name             String?   @db.VarChar(255)
+  manager_nip              String?   @db.VarChar(255)
+  logo_path                String?   @db.VarChar(255)
+  principal_signature_path String?   @db.VarChar(255)
+  manager_signature_path   String?   @db.VarChar(255)
+  stamp_path               String?   @db.VarChar(255)
+  config                   Json?
+  is_active                Boolean   @default(true)
+  created_at               DateTime? @db.Timestamp(0)
+  updated_at               DateTime? @db.Timestamp(0)
+}
+
+enum global_announcements_target_role {
+  all
+  student
+  teacher
+  admin
+}

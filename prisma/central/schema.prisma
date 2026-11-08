@@ -1,0 +1,124 @@
+// ============================================================================
+//  TAPAMAJUMA — PRISMA SCHEMA: DATABASE CENTRAL (hasil REKONSILIASI db pull)
+//  6 model mentah -> 5 model (migrations dihapus: infra).
+//
+//  Deviasi sadar sama dgn tenant: [D1] BigInt->Int, [D2] default/updatedAt.
+//  GOTCHA: schools.db_password = kredensial semua tenant DB — RAHASIA.
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../generated/central"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("CENTRAL_DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// REGISTRI SEKOLAH — resolusi school picker mobile: slug -> koneksi tenant
+// ---------------------------------------------------------------------------
+model School {
+  id                     Int       @id @default(autoincrement()) // [D1]
+  name                   String    @db.VarChar(255)
+  slug                   String    @unique(map: "schools_slug_unique") @db.VarChar(255) // kunci resolusi sekolah (mobile school picker)
+  domain                 String?   @db.VarChar(255)
+  dbHost                 String    @map("db_host") @db.VarChar(255)
+  dbName                 String    @map("db_name") @db.VarChar(255)
+  dbUser                 String    @map("db_user") @db.VarChar(255)
+  dbPassword             String    @map("db_password") @db.Text // [RAHASIA] terenkripsi (2 varian) — JANGAN pernah ikut response API
+  r2Prefix               String    @map("r2_prefix") @db.VarChar(255)
+  address                String?   @db.VarChar(255)
+  phone                  String?   @db.VarChar(255)
+  email                  String?   @db.VarChar(255)
+  principalName          String?   @map("principal_name") @db.VarChar(255)
+  principalNip           String?   @map("principal_nip") @db.VarChar(255)
+  managerName            String?   @map("manager_name") @db.VarChar(255)
+  managerNip             String?   @map("manager_nip") @db.VarChar(255)
+  logoPath               String?   @map("logo_path") @db.VarChar(255)
+  principalSignaturePath String?   @map("principal_signature_path") @db.VarChar(255)
+  managerSignaturePath   String?   @map("manager_signature_path") @db.VarChar(255)
+  stampPath              String?   @map("stamp_path") @db.VarChar(255)
+  config                 Json?
+  isActive               Boolean   @default(true) @map("is_active")
+  createdAt              DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt              DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  @@map("schools")
+}
+
+// ---------------------------------------------------------------------------
+// PORTAL DEVELOPER — akun lintas sekolah
+// ---------------------------------------------------------------------------
+model DeveloperUser {
+  id        Int       @id @default(autoincrement()) // [D1]
+  name      String    @db.VarChar(255)
+  email     String    @unique(map: "developer_users_email_unique") @db.VarChar(255)
+  password  String    @db.VarChar(255) // bcrypt
+  createdAt DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  developerTokens     DeveloperToken[]
+  globalAnnouncements GlobalAnnouncement[]
+
+  @@map("developer_users")
+}
+
+model DeveloperToken {
+  id              Int       @id @default(autoincrement()) // [D1]
+  developerUserId Int       @map("developer_user_id")
+  token           String    @unique(map: "developer_tokens_token_unique") @db.VarChar(64)
+  lastUsedAt      DateTime? @map("last_used_at") @db.Timestamp(0)
+  createdAt       DateTime? @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt       DateTime? @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  developerUser DeveloperUser @relation(fields: [developerUserId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "developer_tokens_developer_user_id_foreign")
+
+  @@index([developerUserId], map: "developer_tokens_developer_user_id_foreign")
+  @@map("developer_tokens")
+}
+
+// ---------------------------------------------------------------------------
+// PENGUMUMAN LINTAS SEKOLAH
+// ---------------------------------------------------------------------------
+model GlobalAnnouncement {
+  id         Int                          @id @default(autoincrement()) // [D1]
+  title      String                       @db.VarChar(255)
+  content    String                       @db.Text
+  targetRole GlobalAnnouncementTargetRole @default(all) @map("target_role")
+  isActive   Boolean                      @default(true) @map("is_active")
+  expiresAt  DateTime?                    @map("expires_at") @db.Timestamp(0)
+  createdBy  Int?                         @map("created_by")
+  createdAt  DateTime?                    @default(now()) @map("created_at") @db.Timestamp(0) // [D2]
+  updatedAt  DateTime?                    @updatedAt @map("updated_at") @db.Timestamp(0) // [D2]
+
+  developerUser DeveloperUser? @relation(fields: [createdBy], references: [id], onUpdate: NoAction, map: "global_announcements_created_by_foreign")
+
+  @@index([createdBy], map: "global_announcements_created_by_foreign")
+  @@map("global_announcements")
+}
+
+// ---------------------------------------------------------------------------
+// LOG AKTIVITAS CENTRAL — dengan school_id (beda dgn activity_logs tenant)
+// ---------------------------------------------------------------------------
+model LoggerActivityLog {
+  id        Int       @id @default(autoincrement()) // [D1]
+  schoolId  Int?      @map("school_id") // TANPA FK di DB — validasi di service
+  userId    Int?      @map("user_id")
+  action    String?   @db.LongText
+  createdAt DateTime? @default(now()) @map("created_at") // [D2]
+
+  @@index([schoolId, createdAt], map: "idx_school_created")
+  @@map("logger_activity_logs")
+}
+
+// ---------------------------------------------------------------------------
+// ENUMS — nilai harus PERSIS sama dgn DB
+// ---------------------------------------------------------------------------
+enum GlobalAnnouncementTargetRole {
+  all
+  student
+  teacher
+  admin
+}
