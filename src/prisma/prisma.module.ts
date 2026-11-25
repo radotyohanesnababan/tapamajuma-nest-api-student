@@ -1,15 +1,23 @@
+// src/prisma/prisma.module.ts
 import { Global, Module } from '@nestjs/common';
-import { TenantPrismaService } from './tenant-prisma.service';
 import { CentralPrismaService } from './central-prisma.service';
-import { TenantResolverService } from './tenant-resolver.service';
+import { TenantPrismaService } from './tenant-prisma.service';
+import { LaravelCryptService } from '../common/utils/laravel-crypto';
 
 @Global()
 @Module({
   providers: [
-    TenantPrismaService,   // koneksi tenant langsung dari .env (dev default)
-    CentralPrismaService,  // koneksi DB central dari .env
-    TenantResolverService, // koneksi tenant DINAMIS per slug (prod)
+    CentralPrismaService,
+    TenantPrismaService,
+    {
+      provide: LaravelCryptService,
+      useFactory: () => {
+        const key = process.env.APP_KEY;
+        if (!key) throw new Error('APP_KEY wajib diisi di .env');
+        return new LaravelCryptService(key);
+      },
+    },
   ],
-  exports: [TenantPrismaService, CentralPrismaService, TenantResolverService],
+  exports: [CentralPrismaService, TenantPrismaService, LaravelCryptService],
 })
 export class PrismaModule {}

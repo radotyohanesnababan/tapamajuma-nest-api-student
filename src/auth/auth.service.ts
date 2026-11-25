@@ -1,22 +1,28 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcryptjs from 'bcryptjs';
-import { TenantResolverService } from '../prisma/tenant-resolver.service';
 import { LoginDto } from './dto/login.dto';
 import { JwtPayload } from './jwt.strategy';
+import { TenantPrismaService } from '../prisma/tenant-prisma.service';
 
 @Injectable()
 export class AuthService {
   constructor(
-    private readonly resolver: TenantResolverService,
+    private readonly resolver: TenantPrismaService,
     private readonly jwt: JwtService,
   ) {}
+
 
   async login(slug: string, dto: LoginDto) {
     const tenant = await this.resolver.getClient(slug);
 
+    // Auto-detect: kalau ada '@' berarti email, kalau tidak berarti NISN
+    const isEmail = dto.login.includes('@');
+    
     const user = await tenant.user.findFirst({
-      where: { nisn: dto.nis, role: 'student' },   // nisn (field Prisma), dto.nis (kontrak API)
+      where: isEmail 
+        ? { email: dto.login, role: 'student' } 
+        : { nisn: dto.login, role: 'student' },
     });
 
     if (!user) throw new UnauthorizedException('NIS atau password salah');

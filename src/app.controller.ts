@@ -1,12 +1,14 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { CentralPrismaService } from './prisma/central-prisma.service';
-import { TenantResolverService } from './prisma/tenant-resolver.service';
+import { TenantPrismaService } from './prisma/tenant-prisma.service';
+import { ApiExcludeController } from '@nestjs/swagger';
 
+@ApiExcludeController()
 @Controller()
 export class AppController {
   constructor(
     private central: CentralPrismaService,
-    private resolver: TenantResolverService,
+    private resolver: TenantPrismaService,
   ) {}
 
   // GET /?school=<slug> → hitung user di DB sekolah tsb

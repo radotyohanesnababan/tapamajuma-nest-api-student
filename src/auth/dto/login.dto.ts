@@ -1,7 +1,12 @@
 import { IsNotEmpty, IsString } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
 
-// DTO body POST /auth/login — validasi otomatis oleh ValidationPipe
 export class LoginDto {
-  @IsString() @IsNotEmpty() nis: string;
-  @IsString() @IsNotEmpty() password: string;
+  @ApiProperty({ example: '0084526541', description: 'NISN 10 digit atau Email' })
+  @IsString() @IsNotEmpty() 
+  login: string;
+
+  @ApiProperty({ example: 'password' })
+  @IsString() @IsNotEmpty() 
+  password: string;
 }
