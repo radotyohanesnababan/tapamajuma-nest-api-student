@@ -21,7 +21,10 @@
     "test:e2e": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
     "pull:tenant": "prisma db pull --schema prisma/tenant/schema.prisma",
     "pull:central": "prisma db pull --schema prisma/central/schema.prisma",
-    "gen": "prisma generate --schema prisma/tenant/schema.prisma && prisma generate --schema prisma/central/schema.prisma"
+    "gen": "prisma generate --schema prisma/tenant/schema.prisma && prisma generate --schema prisma/central/schema.prisma",
+    "prisma:validate": "prisma validate --schema prisma/tenant/schema.prisma && prisma validate --schema prisma/central/schema.prisma",
+    "prisma:generate": "prisma generate --schema prisma/tenant/schema.prisma && prisma generate --schema prisma/central/schema.prisma",
+    "ci:check": "npm run prisma:validate && npm run prisma:generate && npm run build"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
@@ -30,11 +33,13 @@
     "@nestjs/passport": "^12.0.2",
     "@nestjs/platform-express": "^12.6.3",
     "@nestjs/swagger": "^12.1.2",
+    "@nestjs/throttler": "^6.8.0",
     "@prisma/client": "^6.19.3",
     "bcryptjs": "^3.0.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "dayjs": "^1.11.23",
+    "helmet": "^8.3.0",
     "multer": "^2.5.0",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
