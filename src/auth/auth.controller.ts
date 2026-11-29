@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiHeader } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
+import { ActiveStudentGuard } from '../common/guards/active-student-guard';
 
 @ApiTags('Auth')
 @Controller('api') // <-- Mengikuti blueprint (D1)
@@ -18,11 +19,20 @@ export class AuthController {
   }
 
   @Get('auth/me')
-  @UseGuards(AuthGuard('jwt'))
+  @UseGuards(AuthGuard('jwt'), ActiveStudentGuard)
   @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'Get Profile' })
   me(@Req() req: Request) {
     const u = req.user as { sub: number; slug: string };
     return this.auth.me(u.sub, u.slug);
+  }
+
+
+  @Post('logout')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiBearerAuth('bearer')
+  @ApiOperation({ summary: 'Logout (Client-side token discard)' })
+  logout() {
+    return { message: 'Logout berhasil' };
   }
 }
