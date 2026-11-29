@@ -8,9 +8,10 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { ActivitiesModule } from './activities/activities.module';
 import { QuizzesModule } from './quizzes/quizzes.module';
 import { ReflectionsModule } from './reflections/reflections.module';
+import { CbtModule } from './cbt/cbt.module';
 
 @Module({
-  imports: [PrismaModule, AuthModule, HealthModule, DashboardModule, ActivitiesModule, QuizzesModule, ReflectionsModule],
+  imports: [PrismaModule, AuthModule, HealthModule, DashboardModule, ActivitiesModule, QuizzesModule, ReflectionsModule, CbtModule],
   controllers: [AppController],
   providers: [AppService],
 
